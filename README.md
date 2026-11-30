@@ -2411,7 +2411,11 @@ agents("claude");                              // drop into an autonomous sessio
 moshscript is a programming language with a distributed AI engine built in.
 `$(cmd)` works like a shell's command substitution, except `cmd` runs **on the
 c0mpute network**: one of its nodes runs it in a fresh, locked-down container
-and the stdout comes back as a string. `ai()` asks the network's own models.
+and the stdout comes back as a string. `ai()` asks the network's own models
+first (c0mpute.com `/api/v1/ai/text`); when no node starts writing within about
+20 seconds, c0mpute.com has OpenAI or Anthropic answer and charges your c0mpute
+balance 2x that provider's list-price cost. Each call prints who answered and
+what it cost.
 
 ```js
 #!/usr/bin/env moshscript

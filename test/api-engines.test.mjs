@@ -14,6 +14,7 @@ import {
   resolveApiEngine, runApiEngine, stripThink,
 } from "../src/api-engines.mjs";
 import { ENGINES, pickAiEngine, resolveAnyEngine, resolveEngine } from "../src/engines.mjs";
+import { aiAnsweredBy } from "../src/cli.mjs";
 import {
   AUTONOMOUS_FLAGS, DASHSCOPE_INTL, checkShim, oneShotArgs, oneShotEngines, oneShotProfile, parseKimiStream, runCapped,
   runOneShot, stripAiderChrome,
@@ -122,6 +123,29 @@ test("runApiEngine sends that request through fetch and strips the thinking", as
   assert.equal(fetch.calls[0].url, "https://api.z.ai/api/coding/paas/v4/chat/completions");
   assert.equal(fetch.calls[0].init.headers.authorization, "Bearer k1");
   assert.equal(fetch.calls[0].body.messages[0].content, "2+2?");
+});
+
+test("c0mpute AI posts to /api/v1/ai/text with an idem_key and reports who answered", async () => {
+  const { url, init } = buildChatRequest(apiEngineConfig("c0mpute", { C0MPUTE_CHAT_KEY: "c0k_x" }), "hi", { idemKey: "mosh-1" });
+  assert.equal(url, "https://c0mpute.com/api/v1/ai/text");
+  assert.equal(init.headers.authorization, "Bearer c0k_x");
+  assert.deepEqual(JSON.parse(init.body), { messages: [{ role: "user", content: "hi" }], max_tokens: 4000, app: "moshscript", idem_key: "mosh-1" });
+  assert.match(JSON.parse(buildChatRequest(apiEngineConfig("c0mpute", { C0MPUTE_CHAT_KEY: "k" }), "x").init.body).idem_key, /^mosh-/);
+
+  const network = await runApiEngine("c0mpute", "hi", { env: { C0MPUTE_CHAT_KEY: "k" }, fetch: fakeFetch({ text: "<think>x</think>hello", provider: "c0mpute", model: "qwen3:4b", billed: { by: "network", cost_usd: 0, charged_usd: 0, line: null } }) });
+  assert.equal(network.ok, true);
+  assert.equal(network.output, "hello");
+  assert.equal(network.provider, "c0mpute");
+  assert.equal(aiAnsweredBy(network), "c0mpute network (qwen3:4b), billed at network rates");
+
+  const line = "fallback: anthropic claude-haiku-5-5, 1500 tokens (1000 in, 500 out) at list price, $0.000350";
+  const fb = await runApiEngine("c0mpute", "hi", { env: { C0MPUTE_CHAT_KEY: "k" }, fetch: fakeFetch({ text: "hello", provider: "anthropic", model: "claude-haiku-5-5", billed: { by: "fallback", cost_usd: 0.00035, charged_usd: 0.0007, line } }) });
+  assert.deepEqual([fb.provider, fb.model, fb.billed], ["anthropic", "claude-haiku-5-5", { by: "fallback", costUsd: 0.00035, chargedUsd: 0.0007, line }]);
+  assert.equal(aiAnsweredBy(fb), "anthropic claude-haiku-5-5 (the c0mpute network was busy): $0.000700 charged to your c0mpute balance, 2x its $0.000350 cost");
+
+  const broke = await runApiEngine("c0mpute", "hi", { env: { C0MPUTE_CHAT_KEY: "k" }, fetch: fakeFetch({ error: { code: "insufficient_balance", message: "top it up" } }, 402) });
+  assert.equal(broke.ok, false);
+  assert.match(broke.error, /HTTP 402: top it up/);
 });
 
 test("runApiEngine reports, never throws: missing key, HTTP error, no content, timeout", async () => {

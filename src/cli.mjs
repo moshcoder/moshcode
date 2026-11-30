@@ -74,6 +74,14 @@ export function cliVerb(name, summary) {
   };
 }
 
+/** Who answered a c0mpute ai() call, and what it cost: the network at its rates, or a paid fallback at 2x. */
+export function aiAnsweredBy(r) {
+  if (r.billed?.by === "fallback") {
+    return `${r.provider} ${r.model} (the c0mpute network was busy): $${Number(r.billed.chargedUsd).toFixed(6)} charged to your c0mpute balance, 2x its $${Number(r.billed.costUsd).toFixed(6)} cost`;
+  }
+  return `c0mpute network${r.model ? ` (${r.model})` : ""}, billed at network rates`;
+}
+
 /**
  * ai(prompt, opts?) — run a coding engine HEADLESSLY on `prompt` and RETURN its
  * output as a string (unlike agents()/start(), which hand over the terminal and
@@ -108,6 +116,7 @@ export function runAi(ctx, prompt, opts = {}) {
     ctx.out(`  🧠 ai() → ${engine}: ${String(prompt).slice(0, 60)}${String(prompt).length > 60 ? "…" : ""}`);
     return runApiEngine(engine, prompt).then((r) => {
       if (!r.ok) throw new Error(`moshscript: ai() → ${engine}: ${r.error}`);
+      if (r.provider) ctx.out(`  🧠 ai() ← ${aiAnsweredBy(r)}`);
       return r.output;
     });
   }

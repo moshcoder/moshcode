@@ -18,16 +18,21 @@
 // engine.ts); each base URL and model is overridable from the environment.
 // Plain fetch, no SDK: one POST to /chat/completions is the whole protocol.
 
+import { randomBytes } from "node:crypto";
 import { c0mputeKey } from "./net-exec.mjs";
 
 export const API_ENGINES = {
-  // c0mpute.com's OpenAI-compatible API: the c0mpute network's own models,
-  // routed by "auto", paid from the c0mpute balance. moshscript's ai() uses it
-  // first when you are signed in (`c0mpute login`, /login), so a .mosh file
-  // has AI on the same network its $(cmd) runs on.
+  // c0mpute.com's AI endpoint (POST /api/v1/ai/text): the c0mpute network's
+  // own models first, paid from the c0mpute balance at network rates. When no
+  // node starts writing within ~20 s, c0mpute.com has OpenAI or Anthropic
+  // answer (@profullstack/ai-providers, its keys, not yours) and charges the
+  // balance 2x that provider's list-price cost. The answer names who wrote it.
+  // moshscript's ai() uses it first when you are signed in (`c0mpute login`,
+  // /login), so a .mosh file has AI on the same network its $(cmd) runs on.
   c0mpute: {
     kind: "api",
-    desc: "c0mpute network AI: c0mpute.com/api/v1, the network's models (API only)",
+    protocol: "c0mpute-ai-text",
+    desc: "c0mpute network AI: c0mpute.com/api/v1/ai/text, the network first, OpenAI/Anthropic fallback at 2x cost (API only)",
     baseUrl: "https://c0mpute.com/api/v1",
     model: "auto",
     keyEnv: "C0MPUTE_CHAT_KEY",
@@ -99,6 +104,7 @@ export function apiEngineConfig(key, env = process.env) {
     model: nonEmpty(env[spec.modelEnv]) || spec.model,
     apiKey: nonEmpty(env[spec.keyEnv]) || nonEmpty(spec.keyFallback?.(env)),
     keyEnv: spec.keyEnv,
+    protocol: spec.protocol || "chat-completions",
     maxTokens: Number.isSafeInteger(maxTokens) && maxTokens > 0 ? maxTokens : DEFAULT_MAX_TOKENS,
   };
 }
@@ -119,7 +125,29 @@ export function interactiveError(key) {
  * The request one prompt becomes. Pure, so the shape is tested without a
  * network: POST <base>/chat/completions, Bearer auth, one user message.
  */
-export function buildChatRequest(cfg, prompt) {
+export function buildChatRequest(cfg, prompt, { idemKey } = {}) {
+  if (cfg.protocol === "c0mpute-ai-text") {
+    // c0mpute's own endpoint: one answer, the network first, a paid fallback
+    // billed at 2x; idem_key makes a retried fallback charge a single charge.
+    return {
+      url: `${cfg.baseUrl}/ai/text`,
+      init: {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          accept: "application/json",
+          authorization: `Bearer ${cfg.apiKey}`,
+        },
+        body: JSON.stringify({
+          ...(cfg.model && cfg.model !== "auto" ? { model: cfg.model } : {}),
+          messages: [{ role: "user", content: String(prompt) }],
+          max_tokens: Math.min(cfg.maxTokens, 4000),
+          app: "moshscript",
+          idem_key: idemKey || `mosh-${randomBytes(12).toString("base64url")}`,
+        }),
+      },
+    };
+  }
   return {
     url: `${cfg.baseUrl}/chat/completions`,
     init: {
@@ -193,6 +221,19 @@ export async function runApiEngine(key, prompt, {
     if (!res.ok) {
       const detail = body?.error?.message || body?.message || text.slice(0, 300);
       return done({ ok: false, output: "", error: `HTTP ${res.status}${detail ? `: ${String(detail).trim()}` : ""}`, status: res.status });
+    }
+    if (cfg.protocol === "c0mpute-ai-text") {
+      if (typeof body?.text !== "string") return done({ ok: false, output: "", error: "response carried no text", status: res.status });
+      const billed = body.billed || {};
+      return done({
+        ok: true,
+        output: stripThink(body.text),
+        error: null,
+        status: res.status,
+        model: body.model || cfg.model,
+        provider: body.provider || "c0mpute",
+        billed: { by: billed.by === "fallback" ? "fallback" : "network", costUsd: Number(billed.cost_usd) || 0, chargedUsd: Number(billed.charged_usd) || 0, line: billed.line || null },
+      });
     }
     const content = contentOf(body);
     if (content == null) return done({ ok: false, output: "", error: "response carried no choices[0].message.content", status: res.status });
