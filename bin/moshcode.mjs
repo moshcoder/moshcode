@@ -833,6 +833,7 @@ async function main() {
   if (cmd === "load") { process.exitCode = await loadCommand(rest); return; }
   if (cmd === "run") {
     let max = 3, dryRun = false;
+    const exec = {}; // $(cmd) / net.exec defaults (net-exec.mjs)
     let optionsEnded = false;
     const positional = []; // first is the file; the rest reach the script as argv
     for (let k = 0; k < rest.length; k++) {
@@ -849,6 +850,15 @@ async function main() {
         catch (e) { console.error(String(e.message || e)); process.exit(1); }
       }
       else if (!optionsEnded && a === "--dry-run") dryRun = true;
+      else if (!optionsEnded && a === "--local") exec.backend = "local";
+      else if (!optionsEnded && /^--exec(-max-usd|-image|-timeout)?(=|$)/.test(a)) {
+        const [flag, inline] = a.includes("=") ? [a.slice(0, a.indexOf("=")), a.slice(a.indexOf("=") + 1)] : [a, rest[++k]];
+        if (inline === undefined || inline === "") { console.error(`moshcode run: ${flag} needs a value`); process.exit(1); }
+        if (flag === "--exec") exec.backend = inline;
+        else if (flag === "--exec-max-usd") exec.maxUsd = Number(inline);
+        else if (flag === "--exec-image") exec.image = inline;
+        else exec.timeout = Number(inline);
+      }
       else if (!optionsEnded && a !== "-" && a.startsWith("-") && positional.length === 0) {
         console.error(`moshcode run: unknown option ${a}`);
         process.exit(1);
@@ -873,6 +883,7 @@ async function main() {
         max,
         dryRun,
         argv,
+        exec,
         out: (s) => console.log(s),
       });
     } catch (e) {

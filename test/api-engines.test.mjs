@@ -64,6 +64,7 @@ test("defaults match crawlproof, and every one is overridable from env", () => {
   assert.deepEqual(
     Object.fromEntries(Object.keys(API_ENGINES).map((k) => [k, (({ baseUrl, model }) => ({ baseUrl, model }))(apiEngineConfig(k, {}))])),
     {
+      c0mpute: { baseUrl: "https://c0mpute.com/api/v1", model: "auto" },
       zai: { baseUrl: "https://api.z.ai/api/coding/paas/v4", model: "glm-5.2" },
       perplexity: { baseUrl: "https://api.perplexity.ai", model: "sonar-reasoning-pro" },
       fugu: { baseUrl: "https://api.sakana.ai/v1", model: "fugu" },
@@ -81,6 +82,21 @@ test("an API engine is available exactly when its key is set", () => {
   assert.deepEqual(apiEngineAvailable("zai", {}), { available: false, reason: "ZAI_API_KEY is not set" });
   assert.deepEqual(apiEngineAvailable("zai", { ZAI_API_KEY: " " }).available, false);
   assert.deepEqual(apiEngineAvailable("zai", { ZAI_API_KEY: "x" }), { available: true });
+});
+
+test("c0mpute AI uses C0MPUTE_CHAT_KEY, else the key `c0mpute login` saved", () => {
+  assert.equal(apiEngineAvailable("c0mpute", {}).available, false);
+  assert.equal(apiEngineConfig("c0mpute", { C0MPUTE_CHAT_KEY: "c0k_env" }).apiKey, "c0k_env");
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "mosh-c0key-"));
+  try {
+    fs.mkdirSync(path.join(home, ".c0mpute"));
+    fs.writeFileSync(path.join(home, ".c0mpute", "chat.json"), JSON.stringify({ key: "c0k_saved" }));
+    assert.equal(apiEngineConfig("c0mpute", { HOME: home }).apiKey, "c0k_saved");
+    assert.equal(apiEngineConfig("c0mpute", { HOME: home, C0MPUTE_CHAT_KEY: "c0k_env" }).apiKey, "c0k_env");
+    assert.equal(resolveAnyEngine("c0")?.key, "c0mpute");
+  } finally {
+    fs.rmSync(home, { recursive: true, force: true });
+  }
 });
 
 /* ------------------------------------------------------- the request */

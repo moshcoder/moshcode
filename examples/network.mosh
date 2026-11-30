@@ -1,0 +1,35 @@
+#!/usr/bin/env moshscript
+// moshscript on the c0mpute network: $(cmd) runs cmd on a c0mpute node and
+// returns its stdout, like a shell's command substitution, and ai() asks the
+// network's own models. Each $(cmd) is paid from your c0mpute balance:
+// $0.001 a run plus $0.0001 a second, at most $0.01 each unless you raise it.
+//
+//   c0mpute login                          # once: your c0mpute.com account
+//   moshscript examples/network.mosh       # or: moshcode run examples/network.mosh
+//   moshcode run --dry-run examples/network.mosh   # what would run, and the cap
+//   moshcode run --local examples/network.mosh     # run the commands here instead
+
+const where = $(uname -sm)
+const cpus = $(nproc)
+console.log(`a c0mpute node: ${where}, ${cpus} cpu(s)`)
+
+// $`...` quotes every value it interpolates, so input can never become a command.
+const word = argv.find((a) => !a.startsWith("--")) ?? "moshscript"
+console.log(`sha256(${word}) = ${$`printf %s ${word} | sha256sum | cut -c1-16`}`)
+
+// Exit code, stderr and what it cost are on $.last.
+$(ls /nope)
+console.log(`ls /nope exited ${$.last.code}: ${$.last.stderr.trim()}`)
+
+// Fan out: net.exec returns a promise, so these run at the same time.
+const [py, js] = await Promise.all([
+  net.exec("python3 -c 'import sys; print(sys.version.split()[0])'", { image: "python" }),
+  net.exec("node -p process.version", { image: "node" }),
+])
+console.log(`python ${py.stdout.trim()}, node ${js.stdout.trim()}`)
+
+// The built-in distributed AI engine: ai() on the c0mpute network when signed in.
+if (!argv.includes("--no-ai")) {
+  const haiku = await ai(`Write a three line haiku about a computer called "${where}".`)
+  console.log(haiku)
+}
