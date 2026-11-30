@@ -17,7 +17,7 @@
 // Under --dry-run it narrates the argv instead of spawning.
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { API_ENGINES, ENGINES, aiExecArgs, pickAiEngine, resolveAnyEngine, runApiEngine } from "./engines.mjs";
+import { API_ENGINES, ENGINES, aiExecArgs, apiEngineAvailable, pickAiEngine, resolveAnyEngine, runApiEngine } from "./engines.mjs";
 import { apiEngineConfig, buildChatRequest } from "./api-engines.mjs";
 
 // Resolve THIS package's own moshcode entrypoint, so scripting stays
@@ -85,7 +85,7 @@ export function runAi(ctx, prompt, opts = {}) {
     // narrate without requiring an installed engine — so the fallback has to
     // resolve an alias itself: with nothing installed pickAiEngine() returns
     // null, and handing the raw alias to aiExecArgs threw instead of narrating.
-    const engine = pickAiEngine(opts.engine) || resolveAnyEngine(opts.engine)?.key || opts.engine || "claude";
+    const engine = (!opts.engine && apiEngineAvailable("c0mpute").available ? "c0mpute" : null) || pickAiEngine(opts.engine) || resolveAnyEngine(opts.engine)?.key || opts.engine || "claude";
     if (Object.hasOwn(API_ENGINES, engine)) {
       const { url } = buildChatRequest(apiEngineConfig(engine), prompt);
       ctx.out(`  🧠 ai(${JSON.stringify(String(prompt).slice(0, 48))}) → would POST: ${url} (${apiEngineConfig(engine).model})`);
@@ -96,9 +96,11 @@ export function runAi(ctx, prompt, opts = {}) {
     return "";
   }
 
-  const engine = pickAiEngine(opts.engine);
+  // With no engine named, a signed-in c0mpute account wins: ai() runs on the
+  // same network as $(cmd). Otherwise the first installed engine, as before.
+  const engine = !opts.engine && apiEngineAvailable("c0mpute").available ? "c0mpute" : pickAiEngine(opts.engine);
   if (!engine) {
-    throw new Error(`moshscript: ai() needs an installed engine — try install("claude"), or set ZAI_API_KEY / PERPLEXITY_API_KEY / FUGU_API_KEY`);
+    throw new Error(`moshscript: ai() needs an engine: sign in to c0mpute (c0mpute login) for the network's AI, try install("claude"), or set ZAI_API_KEY / PERPLEXITY_API_KEY / FUGU_API_KEY`);
   }
   if (Object.hasOwn(API_ENGINES, engine)) {
     // An API engine is a fetch, so this branch is a promise; ai() is

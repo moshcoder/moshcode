@@ -2406,9 +2406,57 @@ say(`ready to mosh with ${engines.length} engines`);
 agents("claude");                              // drop into an autonomous session
 ```
 
+### `$(cmd)`: command substitution on the c0mpute network
+
+moshscript is a programming language with a distributed AI engine built in.
+`$(cmd)` works like a shell's command substitution, except `cmd` runs **on the
+c0mpute network**: one of its nodes runs it in a fresh, locked-down container
+and the stdout comes back as a string. `ai()` asks the network's own models.
+
+```js
+#!/usr/bin/env moshscript
+const where = $(uname -sm)                        // runs on a c0mpute node
+const sum = $`printf %s ${argv[0]} | sha256sum`   // values are shell-quoted, never commands
+$(ls /nope); console.log($.last.code, $.last.stderr, $.last.cost_usd)
+const [a, b] = await Promise.all([net.exec("nproc"), net.exec("python3 -V", { image: "python" })])
+console.log(await ai(`one line about ${where}`))  // AI on the same network
+```
+
+| form | what it does |
+|---|---|
+| `$(cmd)` | literal shell text; returns stdout without trailing newlines; blocking, no `await` needed |
+| `` $`cmd ${v}` `` | tagged template: every `${v}` is shell-quoted (arrays become several words) |
+| `$.last` | `{ stdout, stderr, code, ok, cost_usd, duration_ms, host, backend }` of the last run |
+| `$.run(cmd, opts)` | the full result object, blocking |
+| `net.exec(cmd, opts)` | the full result as a Promise, for `Promise.all` fan-out |
+| `$.config({ backend, maxUsd, image, timeout, network })` | defaults for the rest of the script |
+| `net.price()` | the live price card |
+
+**Price.** Each command is paid from your c0mpute balance: **$0.001 per run plus
+$0.0001 per second**, at most `maxUsd` (default $0.01) per command; the timeout is
+cut so the cap is never passed. Nothing is charged when nothing ran. Sign in once
+with `c0mpute login` (or `/login` in the pit). Images: `alpine` (default),
+`python`, `node`, `debian`; 1 vCPU, 512 MiB, read-only root, no network unless
+`{ network: true }`. Spec: c0mpute DIP 0040.
+
+**Backends** (`moshcode run --exec <backend>`, or `MOSH_EXEC`):
+`network` (default, c0mpute.com), `local` (`sh -c` here, free; `--local`),
+`p2p` (`c0mpute run`, a container auction), `auto` (network when signed in and
+reachable, else local). `--dry-run` prints each command, where it would run and
+its price cap, and runs nothing. `$(...)` is reserved: a lone string literal,
+`$("uname -m")`, is the same call written as JS.
+
+```sh
+moshcode run examples/network.mosh                 # on the network
+moshcode run --dry-run examples/network.mosh       # what would run, and the cap
+moshcode run --exec-max-usd 0.05 build.mosh        # raise the per-command cap
+moshcode run --local examples/network.mosh         # no network: run here
+```
+
 ### Run
 
 ```sh
+moshcode run examples/network.mosh            # $(cmd) on the c0mpute network + ai()
 moshcode run examples/alive.mosh              # run a script
 moshcode run examples/account.mosh --dry-run  # log in, then do work that needs an account
 moshcode run examples/aliases.mosh --dry-run  # define and run the pit's shortcuts

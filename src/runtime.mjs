@@ -16,6 +16,8 @@
 // grammar (`while (alive) { code(); … }`) is a strict subset of JS, so those
 // scripts run unchanged.
 
+import { createNet, rewriteSubstitutions } from "./net-exec.mjs";
+
 const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor;
 
 // Shared default iteration budget for both entrypoints (CLI `run` + TUI /run).
@@ -66,7 +68,7 @@ function makeControl(max, out) {
 // bare promise let Node kill the process at the next tick, before the drain below
 // could ever observe it. The script still gets the original promise back, so an
 // `await`ed call fails exactly as before.
-function makeScope(registry, ctx, control, pending) {
+function makeScope(registry, ctx, control, pending, values = {}) {
   const bound = new Map();
   for (const cmd of registry.all()) {
     bound.set(cmd.name, (...args) => {
@@ -76,7 +78,7 @@ function makeScope(registry, ctx, control, pending) {
     });
   }
   const owns = (key) =>
-    key === "alive" || key === "argv" || key === "env" || bound.has(key);
+    key === "alive" || key === "argv" || key === "env" || Object.hasOwn(values, key) || bound.has(key);
 
   return new Proxy(Object.create(null), {
     has(_t, key) {
@@ -88,6 +90,7 @@ function makeScope(registry, ctx, control, pending) {
       if (key === "alive") return control.tick();
       if (key === "argv") return ctx.argv;
       if (key === "env") return ctx.env;
+      if (Object.hasOwn(values, key)) return values[key];
       return bound.get(key);
     },
     set(_t, key, value) {
@@ -111,6 +114,8 @@ function makeScope(registry, ctx, control, pending) {
  *   argv      positional args exposed to the script as `argv`
  *   env       env exposed as `env` (defaults to process.env)
  *   out       sink for command output (defaults to console.log)
+ *   exec      defaults for `$(cmd)` / net.exec: { backend, maxUsd, image, timeout }
+ *             (see net-exec.mjs; MOSH_EXEC* env fills what is left out)
  *
  * Returns { iterations, stopped }.
  */
@@ -131,6 +136,7 @@ export async function runScript(source, opts = {}) {
     dryRun: Boolean(opts.dryRun),
     argv: opts.argv || [],
     env: opts.env || process.env,
+    exec: opts.exec || {},
     control,
     get iter() {
       return control.ticks;
@@ -141,8 +147,12 @@ export async function runScript(source, opts = {}) {
   };
 
   const pending = [];
-  const scope = makeScope(registry, ctx, control, pending);
-  const body = `with (__scope__) {\n${stripShebang(source)}\n}`;
+  // `$(cmd)` runs cmd on the c0mpute network and `net` is the async API
+  // (net-exec.mjs). They are values, not verbs: `$` carries `$.last` and
+  // `$.config`, which a bound verb wrapper would hide.
+  const values = opts.net || createNet(ctx);
+  const scope = makeScope(registry, ctx, control, pending, values);
+  const body = `with (__scope__) {\n${rewriteSubstitutions(stripShebang(source))}\n}`;
   const fn = new AsyncFunction("__scope__", body);
   try {
     await fn(scope);

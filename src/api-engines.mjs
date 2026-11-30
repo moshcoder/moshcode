@@ -18,7 +18,24 @@
 // engine.ts); each base URL and model is overridable from the environment.
 // Plain fetch, no SDK: one POST to /chat/completions is the whole protocol.
 
+import { c0mputeKey } from "./net-exec.mjs";
+
 export const API_ENGINES = {
+  // c0mpute.com's OpenAI-compatible API: the c0mpute network's own models,
+  // routed by "auto", paid from the c0mpute balance. moshscript's ai() uses it
+  // first when you are signed in (`c0mpute login`, /login), so a .mosh file
+  // has AI on the same network its $(cmd) runs on.
+  c0mpute: {
+    kind: "api",
+    desc: "c0mpute network AI: c0mpute.com/api/v1, the network's models (API only)",
+    baseUrl: "https://c0mpute.com/api/v1",
+    model: "auto",
+    keyEnv: "C0MPUTE_CHAT_KEY",
+    baseUrlEnv: "C0MPUTE_AI_URL",
+    modelEnv: "C0MPUTE_AI_MODEL",
+    // The c0k_ key `c0mpute login` / moshcode's /login saved, when the env has none.
+    keyFallback: (env) => c0mputeKey(env).key,
+  },
   zai: {
     kind: "api",
     desc: "Z.AI GLM — Zhipu's GLM models over the OpenAI-compatible API (API only)",
@@ -52,6 +69,7 @@ export const API_ENGINES = {
 };
 
 export const API_ENGINE_ALIASES = {
+  c0: "c0mpute", compute: "c0mpute", "c0mpute.com": "c0mpute",
   glm: "zai", "z.ai": "zai", zhipu: "zai",
   pplx: "perplexity", sonar: "perplexity",
   sakana: "fugu",
@@ -79,7 +97,7 @@ export function apiEngineConfig(key, env = process.env) {
     key,
     baseUrl: (nonEmpty(env[spec.baseUrlEnv]) || spec.baseUrl).replace(/\/+$/, ""),
     model: nonEmpty(env[spec.modelEnv]) || spec.model,
-    apiKey: nonEmpty(env[spec.keyEnv]),
+    apiKey: nonEmpty(env[spec.keyEnv]) || nonEmpty(spec.keyFallback?.(env)),
     keyEnv: spec.keyEnv,
     maxTokens: Number.isSafeInteger(maxTokens) && maxTokens > 0 ? maxTokens : DEFAULT_MAX_TOKENS,
   };
