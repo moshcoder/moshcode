@@ -223,6 +223,20 @@ Inside a session:
 | `/model`, `/models` | switch the model (saved), list what nodes serve |
 | `/todos`, `/compact`, `/clear`, `/cost`, `/key`, `/cwd` | checklist, shrink context, fresh chat, usage, key, directory |
 
+The harness also looks after itself, the way the big coding CLIs do:
+
+- **Compacts on its own.** When the conversation outgrows the model's window
+  (`C0AGENT_CONTEXT_CHARS`, 40,000 by default) and eliding old tool results is not
+  enough, the older turns become a summary, the task and the newest turns stay
+  word for word, and the files the agent changed are re-attached from disk.
+- **Sorts failures before giving up.** A prompt too long for the node compacts
+  and retries; a stalled node, timeout or empty answer backs off and retries
+  (twice); "Network is busy", an empty balance, the free daily limit or a bad key
+  end the turn with the reason.
+- **Checks before it says done.** If the agent changed files and has not run a
+  test, build or the code since, it is asked once to run something first.
+  `C0AGENT_NO_VERIFY=1` turns this off; plan mode never asks.
+
 The session also takes every command c0mpute.com/chat does, out of the box. Media
 jobs run in the background (keep working; `/tasks` shows them) and save to
 `./c0mpute-media/`:
