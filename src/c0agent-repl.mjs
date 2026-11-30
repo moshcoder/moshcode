@@ -197,6 +197,21 @@ export const shortModel = (m) => String(m).replace(/^.*\//, "");
 
 const kTokens = (n) => (n >= 1000 ? `${(n / 1000).toFixed(1)}k` : String(n));
 
+const RETRY_WHY = {
+  context: "prompt too long for the node: compacting and retrying",
+  capacity: "the network did not answer: retrying",
+  output: "empty answer: retrying",
+};
+
+/** One line for the harness's own events (compaction, retries, verify-on-stop), or null. */
+export function harnessNotice(e) {
+  if (e.type === "compacted") return `compacted the conversation (~${kTokens(Math.ceil(e.before / 4))} -> ~${kTokens(Math.ceil(e.after / 4))} tokens)`;
+  if (e.type === "compact_failed") return `could not compact (${e.error}); continuing with old tool results elided`;
+  if (e.type === "retry_turn") return `${RETRY_WHY[e.reason] ?? "retrying"} (${e.attempt})`;
+  if (e.type === "verify_nudge") return "changed files were not checked yet: asking the agent to run them before it finishes";
+  return null;
+}
+
 /**
  * The spinner label for one c0mpute job status. `job` carries what earlier
  * statuses said (node, when writing began) so a later one can use it.
@@ -307,6 +322,8 @@ function createRenderer({ out, log, spinner, quiet = false }) {
         return;
       }
       if (e.type === "todo" && !e.depth) { spinner.stop(); renderTodos(e.todos, log); return; }
+      const notice = harnessNotice(e);
+      if (notice) { line(`${e.depth ? "     " : "  "}${ash("⎿")}  ${dim(`${e.depth ? `[${e.agent}] ` : ""}${notice}`)}`); return; }
       if (e.type === "error") line(err(`${e.depth ? `[${e.agent}] ` : ""}${e.error}`));
     },
   };
@@ -668,7 +685,8 @@ async function repl({ cfg, opts, write }) {
       board.update(t, { activity: title });
     } else if (e.type === "tool_end" && !e.result.ok) {
       board.note(t, `  ⎿ ${String(e.result.output ?? "").split("\n")[0].slice(0, 200)}`);
-    } else if (e.type === "error") board.note(t, `  ⎿ ${e.error}`);
+    } else if (harnessNotice(e)) board.note(t, `  ⎿ ${harnessNotice(e)}`);
+    else if (e.type === "error") board.note(t, `  ⎿ ${e.error}`);
   };
   const finishTask = (t, res) => {
     if (res?.error === "interrupted") board.update(t, { state: "stopped", activity: "interrupted", result: res.text || null });

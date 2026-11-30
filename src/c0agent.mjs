@@ -435,6 +435,14 @@ function runShell(command, { cwd, signal, timeoutMs }) {
   });
 }
 
+/** Remember a changed file, most recent last, once each. */
+function noteEdit(session, file) {
+  if (!Array.isArray(session.edited)) session.edited = [];
+  const at = session.edited.indexOf(file);
+  if (at >= 0) session.edited.splice(at, 1);
+  session.edited.push(file);
+}
+
 /** Run one tool. Always resolves `{ ok, output }`; a thrown error is a failed result. */
 export async function runTool(session, call, ctx = {}) {
   const { name } = call;
@@ -476,8 +484,9 @@ export async function runTool(session, call, ctx = {}) {
         fs.mkdirSync(path.dirname(file), { recursive: true });
         const existed = fs.existsSync(file);
         fs.writeFileSync(file, input.content);
+        noteEdit(session, file);
         const n = input.content.split("\n").length;
-        return { ok: true, output: `${existed ? "overwrote" : "created"} ${rel(session, file)} (${n} lines)`, summary: `${n} lines` };
+        return { ok: true, output: `${existed ? "overwrote" : "created"} ${rel(session, file)} (${n} lines)`, summary: `${n} lines`, file };
       }
       case "edit": {
         const file = resolvePath(session, input.path);
@@ -494,14 +503,16 @@ export async function runTool(session, call, ctx = {}) {
           if (fuzzy) {
             const replacement = reindent(newS, oldS, fuzzy.text);
             fs.writeFileSync(file, text.slice(0, fuzzy.index) + replacement + text.slice(fuzzy.index + fuzzy.text.length));
-            return { ok: true, output: `edited ${rel(session, file)} (matched ignoring indentation)`, summary: "1 replacement" };
+            noteEdit(session, file);
+            return { ok: true, output: `edited ${rel(session, file)} (matched ignoring indentation)`, summary: "1 replacement", file };
           }
           return { ok: false, output: `old text not found in ${input.path}: read the file and copy it exactly, including indentation` };
         }
         if (count > 1 && !input.all) return { ok: false, output: `old text occurs ${count} times in ${input.path}: include more surrounding lines, or pass "all": true` };
         fs.writeFileSync(file, input.all ? text.split(oldS).join(newS) : text.replace(oldS, () => newS));
+        noteEdit(session, file);
         const delta = newS.split("\n").length - oldS.split("\n").length;
-        return { ok: true, output: `edited ${rel(session, file)} (${count} replacement${count > 1 ? "s" : ""})`, summary: `${delta >= 0 ? "+" : ""}${delta} lines` };
+        return { ok: true, output: `edited ${rel(session, file)} (${count} replacement${count > 1 ? "s" : ""})`, summary: `${delta >= 0 ? "+" : ""}${delta} lines`, file };
       }
       case "bash": {
         const command = String(input.command ?? "").trim();
@@ -510,7 +521,7 @@ export async function runTool(session, call, ctx = {}) {
         const r = await runShell(command, { cwd: session.cwd, signal: ctx.signal, timeoutMs });
         if (r.newCwd && r.newCwd !== session.cwd && fs.existsSync(r.newCwd)) session.cwd = r.newCwd;
         const head = r.timedOut ? `timed out after ${timeoutMs / 1000}s\n` : "";
-        return { ok: r.code === 0, output: cap(`${head}${r.out.replace(/\s+$/, "") || "(no output)"}\nexit ${r.code}`), summary: `exit ${r.code}` };
+        return { ok: r.code === 0, output: cap(`${head}${r.out.replace(/\s+$/, "") || "(no output)"}\nexit ${r.code}`), summary: `exit ${r.code}`, ran: true };
       }
       case "glob": {
         if (!input.pattern) return { ok: false, output: "pattern is required, like **/*.js" };
@@ -715,6 +726,145 @@ export function trimContext(messages, max = CONTEXT_CHARS()) {
   return messages;
 }
 
+const contextSize = (messages) => messages.reduce((n, m) => n + String(m.content).length, 0);
+
+const SUMMARY_PROMPT = "Summarize this coding session so the work can continue: the goal, decisions, files changed, what is left. Under 300 words.";
+
+/** The model's own summary of `messages`, as plain text. Throws what the provider throws. */
+async function summarize(session, messages, { signal, model } = {}) {
+  // The first message is the task: keep it even when the middle has to go.
+  const line = (m) => `${m.role.toUpperCase()}: ${m.content}`;
+  const head = messages.length ? line(messages[0]).slice(0, 4000) : "";
+  const rest = messages.slice(1).map(line).join("\n\n");
+  const room = 30_000 - head.length;
+  const transcript = [head, rest.length > room ? `[…]\n${rest.slice(-room)}` : rest].filter(Boolean).join("\n\n");
+  const res = await session.provider.stream({
+    system: SUMMARY_PROMPT,
+    messages: [{ role: "user", content: transcript }],
+    maxTokens: 700,
+    temperature: 0.2,
+    signal,
+    models: { c0mpute: model || session.model },
+  }, () => {});
+  const summary = visibleText(res.text).trim();
+  if (!summary) throw new Error("the model returned an empty summary");
+  return summary;
+}
+
+/**
+ * The newest edited files, read back from disk, inside `budget` characters.
+ * After a compaction the model has a summary of the session but none of the
+ * code it was working on; this puts the current state of that code back.
+ */
+export function restoredFiles(session, budget) {
+  const parts = [];
+  let used = 0;
+  for (const file of [...(session.edited ?? [])].reverse().slice(0, 5)) {
+    let text;
+    try { text = fs.readFileSync(file, "utf8"); } catch { continue; }
+    const room = budget - used;
+    if (room < 400) break;
+    const body = text.length > room - 200 ? `${text.slice(0, room - 200)}\n… (cut: read the file for the rest)` : text;
+    parts.push(`<file path="${rel(session, file)}">\n${body}\n</file>`);
+    used += body.length + 40;
+  }
+  return parts.join("\n\n");
+}
+
+/**
+ * Automatic compaction, for when eliding old tool results was not enough:
+ * the older part of the conversation becomes the model's summary of it, the
+ * newest ~30% stays word for word (Gemini CLI's split), and the first message
+ * (the user's task) is kept verbatim. The files the agent changed are
+ * re-attached from disk, the way Claude Code restores recent files.
+ * Returns true when it compacted. A failed summary leaves `messages` alone.
+ */
+export async function autoCompact(session, messages, { max = CONTEXT_CHARS(), signal, model, onEvent = () => {}, agent, depth = 0, force = false } = {}) {
+  if (messages.length < 5 || (!force && contextSize(messages) <= max)) return false;
+  // A tail of about 30% of the budget, starting on a user message so the
+  // conversation still alternates after the summary pair.
+  let cut = messages.length - 1;
+  let tail = String(messages[cut].content).length;
+  while (cut > 2 && tail + String(messages[cut - 1].content).length < max * 0.3) { cut--; tail += String(messages[cut].content).length; }
+  while (cut > 2 && messages[cut].role !== "user") cut--;
+  if (cut <= 2 || messages[cut].role !== "user") return false;
+  const task = messages[0];
+  let summary;
+  try {
+    summary = await summarize(session, messages.slice(0, cut), { signal, model });
+  } catch (e) {
+    onEvent({ type: "compact_failed", error: String(e?.message || e), agent: agent?.name, depth });
+    return false;
+  }
+  const files = restoredFiles(session, Math.floor(max * 0.25));
+  const goalMax = Math.floor(max * 0.15);
+  const goal = String(task.content).length > goalMax ? `${String(task.content).slice(0, goalMax)}\n…` : String(task.content);
+  const before = contextSize(messages);
+  messages.splice(0, cut,
+    {
+      role: "user",
+      content: [
+        goal,
+        "",
+        "[The earlier part of this session was compacted to fit the model's context.]",
+        `Summary so far:\n${summary}`,
+        files ? `\nCurrent contents of the files you changed:\n${files}` : "",
+      ].join("\n"),
+    },
+    { role: "assistant", content: "Understood. Continuing from the summary." });
+  onEvent({ type: "compacted", before, after: contextSize(messages), agent: agent?.name, depth });
+  return true;
+}
+
+/**
+ * Why a model call failed, and so what to do about it (after Hermes'
+ * FailoverReason). The provider has already tried every house model for
+ * "no node" and for stalls; whatever still reaches the loop is sorted here.
+ *
+ *   context   the prompt is too long for the node: compact, then retry
+ *   capacity  timeouts, stalls, 5xx, rate limits, no node: back off, retry
+ *   output    an empty answer: retry
+ *   busy      the network queue already retried (network_busy): stop
+ *   billing   balance, quota, the free daily limit: stop
+ *   auth      a bad or missing key: stop
+ *   invalid   anything else the request itself got wrong: stop
+ */
+export function classifyFailure(e) {
+  const msg = String(e?.message || e || "");
+  const status = Number(e?.status) || Number(msg.match(/\b([45]\d\d)\b/)?.[1]) || 0;
+  if (e?.code === "network_busy") return "busy";
+  if (status === 413 || /context (length|window|size)|too long|too many tokens|maximum context|n_ctx|exceeds? the (token|context)/i.test(msg)) return "context";
+  if (e?.kind === "billing" || status === 402 || /balance|insufficient|quota|daily limit|out of credits?/i.test(msg)) return "billing";
+  if (status === 401 || status === 403 || /unauthori[sz]ed|forbidden|invalid api key/i.test(msg)) return "auth";
+  if (e?.kind === "output" || /empty answer/i.test(msg)) return "output";
+  if (status === 429 || e?.kind === "capacity" || status >= 500 || /timed? ?out|stall|no node|no answer|fetch failed|ECONNRESET|socket hang up/i.test(msg)) return "capacity";
+  return "invalid";
+}
+
+/** Wait `ms`, ending early (without throwing) when `signal` aborts. */
+function sleep(ms, signal) {
+  return new Promise((resolve) => {
+    if (signal?.aborted || ms <= 0) return resolve();
+    const t = setTimeout(done, ms);
+    function done() { clearTimeout(t); signal?.removeEventListener("abort", done); resolve(); }
+    signal?.addEventListener("abort", done, { once: true });
+  });
+}
+
+/** How many times each failure reason is retried inside one turn. */
+const RETRIES = { context: 1, capacity: 2, output: 1 };
+
+/**
+ * A shell command that checks work: tests, builds, linters, type checks, or
+ * running the code. After an edit, one of these is the fresh verification an
+ * agent needs before it calls the job done.
+ */
+export function isVerifyCommand(cmd) {
+  const c = String(cmd ?? "");
+  return /\b(test|tests|spec|check|lint|build|tsc|typecheck|vitest|jest|mocha|pytest|unittest|tox|ruff|mypy|eslint|clippy|vet|make|ctest|rspec|phpunit)\b/i.test(c)
+    || /(^|[;&|]\s*)(node|bun|deno|python3?|ruby|php|go run|cargo run|sh|bash)\s+(?!-v\b|-V\b|--version\b)\S/.test(c.trim());
+}
+
 const formatResult = (call, r) =>
   `<tool_result name="${call.name}" ok="${r.ok}">\n${r.output}\n</tool_result>`;
 
@@ -734,6 +884,8 @@ export function createSession({ provider, model, cwd = process.cwd(), permission
     ask: ask || (async () => "no"),
     allowed: new Set(),
     readFiles: new Set(),
+    /** Files written or edited, oldest first: auto-compaction re-attaches the newest. */
+    edited: [],
     todos: [],
     usage: { inputTokens: 0, outputTokens: 0, calls: 0 },
   };
@@ -753,9 +905,17 @@ export async function runAgent({ session, agent = LEAD_AGENT, messages, depth = 
   const limit = maxSteps ?? (isLead ? 40 : 25);
   let toolUses = 0;
   let last = "";
+  // Verify-on-stop (after Hermes): files changed since the last test, build or
+  // run of the code means "done" is a claim nobody checked yet.
+  let unverified = new Set();
+  let nudged = false;
+  const canVerify = tools.includes("bash") && session.permissionMode !== "plan" && !process.env.C0AGENT_NO_VERIFY;
+  const retries = {};
   for (let step = 0; step < limit; step++) {
     if (signal?.aborted) return { text: last, toolUses, error: "interrupted" };
     trimContext(messages);
+    await autoCompact(session, messages, { signal, model, onEvent, agent, depth });
+    if (signal?.aborted) return { text: last, toolUses, error: "interrupted" };
     const promptTokens = Math.ceil((system.length + messages.reduce((n, m) => n + String(m.content).length, 0)) / 4);
     onEvent({ type: "waiting", agent: agent.name, depth, promptTokens });
     const filter = createStreamFilter(
@@ -780,13 +940,23 @@ export async function runAgent({ session, agent = LEAD_AGENT, messages, depth = 
       );
     } catch (e) {
       if (signal?.aborted) return { text: last, toolUses, error: "interrupted" };
+      const reason = classifyFailure(e);
+      const used = retries[reason] ?? 0;
+      if (used < (RETRIES[reason] ?? 0)) {
+        retries[reason] = used + 1;
+        onEvent({ type: "retry_turn", reason, attempt: used + 1, error: String(e?.message || e), agent: agent.name, depth });
+        if (reason === "context") await autoCompact(session, messages, { signal, model, onEvent, agent, depth, force: true });
+        else await sleep(session.retryDelayMs ?? 2000 * (used + 1), signal);
+        step--; // a failed call is not a step the model took
+        continue;
+      }
       // network_busy: the network's queue already retried 3 times. Say so
       // plainly ("Network is busy. Run a node or wait.") and end the turn.
       const error = e?.code === "network_busy" && e.userMessage
         ? `${e.userMessage}${e.runANode ? ` (${e.runANode})` : ""}`
         : String(e?.message || e);
-      onEvent({ type: "error", error, agent: agent.name, depth });
-      return { text: last, toolUses, error };
+      onEvent({ type: "error", error, reason, agent: agent.name, depth });
+      return { text: last, toolUses, error, reason };
     }
     filter.end();
     session.usage.calls += 1;
@@ -800,7 +970,19 @@ export async function runAgent({ session, agent = LEAD_AGENT, messages, depth = 
     messages.push({ role: "assistant", content: stripThink(raw).replace(/<tool_result\b[\s\S]*$/i, "").trim() || "(no reply)" });
     onEvent({ type: "turn_end", agent: agent.name, depth, model: res.model, calls: calls.length });
     last = visibleText(raw) || last;
-    if (!calls.length) return { text: last, toolUses };
+    if (!calls.length) {
+      if (canVerify && unverified.size && !nudged) {
+        nudged = true;
+        const files = [...unverified].map((f) => rel(session, f)).slice(0, 8).join(", ");
+        onEvent({ type: "verify_nudge", files: [...unverified], agent: agent.name, depth });
+        messages.push({
+          role: "user",
+          content: `You changed ${files} but have not run anything to check it since. Before you finish, run the tests, the build, or the code you changed with the bash tool and read the result. If there is truly nothing that can be run, say so in one line and finish.`,
+        });
+        continue;
+      }
+      return { text: last, toolUses };
+    }
 
     // Subagent calls in one reply run in parallel; everything else in order.
     const results = new Array(calls.length);
@@ -817,6 +999,12 @@ export async function runAgent({ session, agent = LEAD_AGENT, messages, depth = 
     }
     await Promise.all(tasks);
     toolUses += calls.length;
+    // In reply order: an edit after the test in the same reply is unverified again.
+    calls.forEach((c, i) => {
+      const r = results[i];
+      if (r?.file) unverified.add(r.file);
+      else if (r?.ran && isVerifyCommand(c.input?.command)) unverified = new Set();
+    });
     messages.push({ role: "user", content: calls.map((c, i) => formatResult(c, results[i])).join("\n\n") });
   }
   return { text: last || `stopped after ${limit} steps`, toolUses, error: last ? undefined : "step limit" };
@@ -824,16 +1012,7 @@ export async function runAgent({ session, agent = LEAD_AGENT, messages, depth = 
 
 /** `/compact`: replace the conversation with the model's own summary of it. */
 export async function compactConversation(session, messages, { signal } = {}) {
-  const transcript = messages.map((m) => `${m.role.toUpperCase()}: ${m.content}`).join("\n\n").slice(-30_000);
-  const res = await session.provider.stream({
-    system: "Summarize this coding session so the work can continue: the goal, decisions, files changed, what is left. Under 300 words.",
-    messages: [{ role: "user", content: transcript }],
-    maxTokens: 700,
-    temperature: 0.2,
-    signal,
-    models: { c0mpute: session.model },
-  }, () => {});
-  const summary = visibleText(res.text);
+  const summary = await summarize(session, messages, { signal });
   messages.splice(0, messages.length,
     { role: "user", content: `Summary of our session so far:\n${summary}` },
     { role: "assistant", content: "Got it. Ready to continue." });
