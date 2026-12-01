@@ -891,7 +891,8 @@ async function main() {
       process.exit(1);
     }
     console.log(`\n✓ ${result.iterations} loop(s) — no bugs, only features. 🤘`);
-    return backToPit("moshscript", 0);
+    // A script that set process.exitCode (a failed check, a CI gate) exits with it.
+    return backToPit("moshscript", Number(process.exitCode) || 0);
   }
 
   if (cmd === "prd") {
