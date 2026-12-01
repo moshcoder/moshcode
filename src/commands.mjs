@@ -16,6 +16,7 @@
 import { spawn, spawnSync } from "node:child_process";
 
 import { createRegistry } from "./registry.mjs";
+import { resolveEngine } from "./engines.mjs";
 import { cliVerb, aiVerb, runMoshcode } from "./cli.mjs";
 import { ingestApproval, pollApproval } from "./notify.mjs";
 import { capture, killSession, remoteStatus, sendPrompt } from "./herd.mjs";
@@ -527,7 +528,12 @@ const COMMANDS = [
       const argv = [String(engine), "--json"];
       if (opts.name) argv.push("--name", String(opts.name));
       if (opts.cwd) argv.push("--cwd", String(opts.cwd));
-      if (opts.agent) argv.push("--agent");
+      // The engine's autonomous-session flags, spelled out, and NOT `--agent`:
+      // for an engine with an `agentsView` (claude, codex) `--agent` opens the
+      // agents *overview*, where herdPrompt() starts a background job somewhere
+      // else (or types into another session) instead of working here. Same
+      // reason swarm.mjs spells them out.
+      if (opts.agent) argv.push(...(resolveEngine(String(engine))?.[1]?.agentArgs || []));
       if (ctx.dryRun) {
         ctx.out(`  🐑 herdStart(${engine}) → would run: moshcode herd start ${argv.join(" ")}`);
         return { ok: true, name: opts.name || String(engine), dryRun: true };

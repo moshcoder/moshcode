@@ -2379,6 +2379,9 @@ In the TUI shell it's `/prd [idea]`.
 
 ## moshscript
 
+**The book:** [*moshscript: the definitive guide*](https://moshscript.com/book), free (PDF, EPUB, HTML,
+Markdown, plain text). Every example in it was run on the c0mpute network and shows its real output.
+
 A metal scripting toolkit — **secretly all JS is legal**. The simple surface
 stays dead-simple, but a `.mosh` file is real JavaScript under the hood with the
 full moshcode command vocabulary injected as globals:
@@ -2552,7 +2555,7 @@ chmod +x deploy.mosh
 | `prd(idea)` | publish/author an OpenPRD doc |
 | `ugig(args…)` | drive the ugig workflow CLI |
 | `coinpay(args…)` | drive the coinpay workflow CLI |
-| `c0mpute(args…)` | drive the c0mpute workflow CLI |
+| `c0mpute(args…)` | runs `moshcode c0mpute …`, which is the c0mpute AI engine (API only), not the c0mpute CLI: for the CLI use `shell("c0mpute exec -- uname -m")` |
 | `c0upons(args…)` | drive the c0upons workflow CLI |
 | `bo(args…)` | drive the BufferOverride CLI (capture a failure, search, ask, answer, verify) |
 | `secrets(args…)` | drive the logicsrc secrets CLI |
