@@ -12,6 +12,8 @@ import { settleNamePurchase, settleOfferPurchase, settleTldPurchase } from "../m
 export const creditsRouter = Router();
 
 // credit packs: { credits, usd }
+// moshcode.sh/pricing is generated from this literal (scripts/sync-pricing.mjs
+// in moshcoder/moshcode.sh). After changing a pack, re-run that sync.
 export const PACKS = {
   starter: { credits: 1000, usd: 5 },
   pro: { credits: 5000, usd: 20 },

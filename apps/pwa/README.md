@@ -67,6 +67,7 @@ PG_TEST_ADMIN_URL="$LOCAL_POSTGRES_URL" node --import ./scripts/pg-test-preload.
 | route | who | what |
 |---|---|---|
 | `GET /` | anyone | sign in / create account (email·pw, passkey, CoinPay) |
+| `GET /pricing` | anyone | 302 to the public pricing page, `https://moshcode.sh/pricing` |
 | `GET /app` | user | approvals dashboard + credits |
 | `GET /settings` | user | channels, API keys, buy credits |
 | `POST /api/approvals` | CLI (Bearer key) | ingest an approval → fan out + charge |

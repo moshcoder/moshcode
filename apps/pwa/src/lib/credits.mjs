@@ -3,6 +3,8 @@ import { get, all, run } from "../db.mjs";
 import { id } from "./crypto.mjs";
 
 // Credits per delivered approval, by channel. Local + own-device are free.
+// CHANNEL_COST and SIGNUP_BONUS are shown on moshcode.sh/pricing, generated from
+// these literals (scripts/sync-pricing.mjs in moshcoder/moshcode.sh).
 export const CHANNEL_COST = { push: 0, email: 1, webhook: 0, slack: 4, telegram: 4, sms: 12 };
 export const SIGNUP_BONUS = 100; // free credits to start moshing
 
