@@ -34,7 +34,7 @@ export const PRIVACY_HTML = `
 <li><b>Slack and Telegram</b>: approvals sent to the webhook or chat you configured; their own policies apply.</li>
 <li><b>Your browser's push service</b>: delivers push notifications.</li>
 <li><b>Forward Email</b>: forwards mail sent to a Moshpit name's contact address, if you turned one on.</li>
-<li><b>CrawlProof</b> (crawlproof.com): a stats script for aggregate page analytics on moshcode.sh and on the public pit pages; and on moshcode.sh's inner pages, one small text ad served in a frame from crawlproof.com. The signed-in app is not counted.</li>
+<li><b>CrawlProof</b> (crawlproof.com): a stats script for aggregate page analytics on moshcode.sh and on the public pit pages; and on moshcode.sh's inner pages and the public Moshpit name pages, one small text ad served in a frame from crawlproof.com. Signed-in visitors see no ad on the name pages. The signed-in app is not counted.</li>
 <li><b>jsDelivr</b>: serves the WebMCP script on moshcode.sh.</li>
 </ul>
 <p>Nothing is sold, and no advertising profile is built from you.</p>
