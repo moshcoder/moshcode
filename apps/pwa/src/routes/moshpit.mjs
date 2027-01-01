@@ -185,6 +185,14 @@ import { appSitemapXml, isAppHost, robotsTxt } from "../lib/crawl-hosts.mjs";
  * origin's own HTML is passed through untouched — that page is its owner's.
  */
 const page = (opts) => shellPage({ ...opts, tracker: config.crawlproofSite });
+
+/**
+ * One sponsored text line, on the registry's own pages for a name or an ending
+ * and only for signed-out visitors. A name that shows its holder's site, feed
+ * or origin never carries it: that page is its holder's.
+ */
+const adLine = (user) => user || !config.crawlproofAdSlot ? "" : `
+  <iframe src="https://crawlproof.com/api/ads/frame?slot=${encodeURIComponent(config.crawlproofAdSlot)}&amp;format=text_link" title="Advertisement" loading="lazy" referrerpolicy="strict-origin-when-cross-origin" sandbox="allow-scripts allow-popups allow-popups-to-escape-sandbox" scrolling="no" style="display:block;border:0;width:100%;height:40px;margin-top:22px"></iframe>`;
 import { shortLinkUrl } from "../lib/moshpit-links.mjs";
 import { caEnabled, caMaterial } from "../lib/moshpit-ca.mjs";
 import { getNameCertificate, issueNameCertificate, listNameCertificates } from "../lib/moshpit-certs.mjs";
@@ -1549,6 +1557,8 @@ function endingDirectory({ tld, owner, names, aliasesTo = [], sameOwner = [], su
     <button class="btn acid" type="submit">See if it is free</button>
   </form>` : ""}
 
+  ${adLine(user)}
+
   ${live.length ? `
   <h2 class="acid" style="font-size:.9rem;margin-top:26px">Sites on .${esc(tld)}</h2>
   <ul class="pit-dir">${live.map((n) => `<li>${nameLink(n)} <span class="faint mono">&rarr; ${livePointer(n, publishing.get(`${n.label}.${n.tld}`))}</span></li>`).join("")}</ul>` : ""}
@@ -1645,6 +1655,8 @@ function directory({ resolution, tld, owner, names, tlds, quote, contact = null,
       : "Nobody holds this name."}
   </p>
   ${resolution.name_registered ? "" : buyBox({ resolution, tld, owner, quote, user, req })}
+
+  ${adLine(user)}
 
   ${live.length ? `
   <h2 class="acid" style="font-size:.9rem;margin-top:26px">Sites on .${esc(tld)}</h2>

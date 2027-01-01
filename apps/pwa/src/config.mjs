@@ -66,6 +66,8 @@ export const config = {
    * the whole network, so /n/<name>, /pit and the offers add up in one place.
    * Set MOSHPIT_CRAWLPROOF_SITE to an empty string to turn the tag off.
    */
+  /** The crawlproof ad slot for the one text line on the registry's own /n/ pages. Empty turns it off. */
+  crawlproofAdSlot: (process.env.MOSHPIT_CRAWLPROOF_AD_SLOT ?? "97cc4c72-16c9-4440-9d05-898d455d5b57").trim(),
   crawlproofSite: (process.env.MOSHPIT_CRAWLPROOF_SITE ?? "2cbffe9d-1b6e-43f0-85f3-3cadee132048").trim(),
   mcp: {
     origin: mcpOrigin,

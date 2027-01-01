@@ -50,7 +50,7 @@ async function boot() {
   await run(`INSERT INTO moshpit_names (tld,label,user_id,target,created_at) VALUES ('eggs','poached','u1',NULL,1)`);
 
   const app = deps.express();
-  app.use((req, _res, next) => { req.csrfToken = () => "csrf"; next(); });
+  app.use((req, _res, next) => { req.csrfToken = () => "csrf"; if (req.query.as === "user") req.user = { id: "u1", email: "a@b.c" }; next(); });
   app.use(moshpitRouter);
   const server = await new Promise((resolve) => {
     const s = app.listen(0, "127.0.0.1", () => resolve(s));
@@ -126,6 +126,19 @@ test("every Moshpit page reports to the one crawlproof project", skip, async () 
     const head = body.slice(0, body.indexOf("</head>"));
     assert.ok(head.includes(tag), `${url} has no tracker in its head`);
   }
+});
+
+test("registry pages for a name or an ending carry one text ad, signed out only", skip, async () => {
+  const { get } = await app();
+  const ads = (body) => body.match(/crawlproof\.com\/api\/ads\/frame[^"]*/g) ?? [];
+  for (const url of ["/n/scrambled.eggs", "/n/hawaiian.chicken", "/n/eggs"]) {
+    const { body } = await get(url);
+    assert.equal(ads(body).length, 1, url);
+    assert.match(ads(body)[0], /format=text_link$/);
+    assert.ok(body.indexOf("api/ads/frame") < body.indexOf("the pit &rarr;") || body.indexOf("api/ads/frame") < body.lastIndexOf("the pit →"), `${url}: not in the content`);
+    assert.equal(ads((await get(`${url}?as=user`)).body).length, 0, `${url} signed in`);
+  }
+  for (const url of ["/pit", "/n/not-held-ending"]) assert.equal(ads((await get(url)).body).length, 0, url);
 });
 
 test("the app host is never what a pit page canonicalises to", skip, async () => {
